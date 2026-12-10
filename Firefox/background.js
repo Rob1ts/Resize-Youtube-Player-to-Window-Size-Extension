@@ -38,6 +38,10 @@
     'not-watch': { text: '', color: '#6e7781' }
   });
 
+  function isYouTubeHost(hostname) {
+    return hostname === 'youtube.com' || hostname.endsWith('.youtube.com');
+  }
+
   function isYouTubeUrl(rawUrl) {
     if (typeof rawUrl !== 'string') return false;
     let url;
@@ -46,10 +50,7 @@
     } catch (_) {
       return false;
     }
-    return (
-      url.protocol === 'https:' &&
-      (url.hostname === 'youtube.com' || url.hostname.endsWith('.youtube.com'))
-    );
+    return url.protocol === 'https:' && isYouTubeHost(url.hostname);
   }
 
   function isOurSender(sender) {
@@ -84,6 +85,7 @@
   }
 
   async function writeEnabled(enabled) {
+    if (typeof enabled !== 'boolean') throw new TypeError('enabled must be a boolean');
     await api.storage.local.set({ [STORAGE_KEY]: enabled });
   }
 
@@ -157,7 +159,11 @@
   }
 
   async function setEnabledEverywhere(enabled) {
-    await writeEnabled(enabled);
+    try {
+      await writeEnabled(enabled);
+    } catch (_) {
+      // Storage may be unavailable; tabs still receive the new value below.
+    }
     const tabs = await getTrackedTabs();
     await Promise.all(
       tabs.map(async function (tab) {

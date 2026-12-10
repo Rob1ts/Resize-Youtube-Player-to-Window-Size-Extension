@@ -145,10 +145,25 @@
     root.classList.remove(ACTIVE_CLASS);
   }
 
+  function stateSignature(state) {
+    // Build the signature from explicit keys so it cannot change if the
+    // property order of getState() ever changes.
+    return [
+      state.enabled,
+      state.watch,
+      state.player,
+      state.applied,
+      state.active,
+      state.unavailable,
+      state.fullscreen,
+      state.reason
+    ].join('|');
+  }
+
   function reportState(force) {
     if (stopped) return;
     const state = getState();
-    const signature = JSON.stringify(state);
+    const signature = stateSignature(state);
     if (!force && signature === lastReport) return;
     lastReport = signature;
     if (!extensionIsAlive()) {
@@ -276,6 +291,8 @@
         stop();
         return;
       }
+      // A hidden tab is already synced on visibilitychange; skip the work.
+      if (document.hidden) return;
       syncState(false);
     }, 1000);
 

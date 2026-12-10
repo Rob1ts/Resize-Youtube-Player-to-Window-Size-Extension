@@ -1,9 +1,14 @@
+[CmdletBinding(SupportsShouldProcess = $true)]
+param()
+
 Add-Type -AssemblyName System.Drawing
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $outDir = Join-Path $root 'src\icons'
-New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+if ($PSCmdlet.ShouldProcess($outDir, 'Create icon output directory')) {
+    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+}
 
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System;
@@ -69,6 +74,8 @@ public static class YtwIcon {
 
 foreach ($size in @(16, 32, 48, 128, 512)) {
     $path = Join-Path $outDir ("icon{0}.png" -f $size)
-    [YtwIcon]::Draw($path, $size)
-    Write-Host "Wrote $path"
+    if ($PSCmdlet.ShouldProcess($path, 'Write icon')) {
+        [YtwIcon]::Draw($path, $size)
+        Write-Host "Wrote $path"
+    }
 }

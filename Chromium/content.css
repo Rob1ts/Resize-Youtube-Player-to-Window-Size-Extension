@@ -11,9 +11,12 @@ html.ytw-active:not([fullscreen]) {
   overflow-anchor: none !important;
 }
 
-/* Keep the absolutely positioned player out of the normal page flow. */
+/* Keep the absolutely positioned player out of the normal page flow. 100dvh
+   matches the visible viewport (window.innerHeight) when browser toolbars are
+   shown or hidden; 100vh is the fallback for engines without dvh support. */
 html.ytw-active:not([fullscreen]) body {
   margin-top: 100vh !important;
+  margin-top: 100dvh !important;
   overflow-anchor: none !important;
 }
 
@@ -74,8 +77,11 @@ html.ytw-active:not([fullscreen]) #player-container {
   bottom: auto !important;
   width: auto !important;
   height: 100vh !important;
+  height: 100dvh !important;
   min-height: 100vh !important;
+  min-height: 100dvh !important;
   max-height: 100vh !important;
+  max-height: 100dvh !important;
   margin: 0 !important;
   padding: 0 !important;
   border-radius: 0 !important;
@@ -123,6 +129,7 @@ html.ytw-active:not([fullscreen]) #player-container .ytp-fit-cover-video .html5-
 html.ytw-active:not([fullscreen]) #masthead-container.ytd-app {
   position: absolute !important;
   top: 100vh !important;
+  top: 100dvh !important;
   right: 0 !important;
   left: 0 !important;
   z-index: 2020 !important;
@@ -134,10 +141,12 @@ html.ytw-active:not([fullscreen]) #masthead-container.ytd-app {
    it hidden above the viewport, but put it back at the top when focused. */
 html.ytw-active:not([fullscreen]) #skip-navigation {
   top: calc(-100vh - 1000px) !important;
+  top: calc(-100dvh - 1000px) !important;
 }
 
 html.ytw-active:not([fullscreen]) #skip-navigation:focus-within {
   top: calc(-100vh + 12px) !important;
+  top: calc(-100dvh + 12px) !important;
 }
 
 /* Leave room for the masthead before the regular page content starts. */
