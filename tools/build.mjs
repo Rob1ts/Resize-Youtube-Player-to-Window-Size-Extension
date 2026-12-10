@@ -64,17 +64,20 @@ async function zipDirectory(source, destination) {
   }
 
   if (process.platform === 'win32') {
-    const escapedSource = source.replace(/'/g, "''");
-    const escapedDestination = destination.replace(/'/g, "''");
+    // Pass the paths through the environment instead of interpolating them into
+    // the PowerShell command string, so no path content is ever evaluated as code.
     execFileSync(
       'powershell.exe',
       [
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        `Compress-Archive -Path '${escapedSource}\\*' -DestinationPath '${escapedDestination}' -Force`
+        'Compress-Archive -Path (Join-Path $env:YTW_ZIP_SOURCE "*") -DestinationPath $env:YTW_ZIP_DEST -Force'
       ],
-      { stdio: 'pipe' }
+      {
+        stdio: 'pipe',
+        env: { ...process.env, YTW_ZIP_SOURCE: source, YTW_ZIP_DEST: destination }
+      }
     );
     return;
   }

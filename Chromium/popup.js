@@ -27,6 +27,9 @@
     if (statusText.textContent !== text) statusText.textContent = text;
     if (statusDetail.textContent !== detail) statusDetail.textContent = detail;
     if (reloadButton.hidden === showReload) reloadButton.hidden = !showReload;
+    if (showReload && reloadButton.textContent !== 'Reload this tab') {
+      reloadButton.textContent = 'Reload this tab';
+    }
   }
 
   function setToggle(value) {
@@ -165,9 +168,6 @@
       });
       if (!response || response.ok !== true) throw new Error('save-failed');
       setToggle(response.enabled);
-      // A second read is intentional: the first may already have been in
-      // flight when the setting changed.
-      await refresh();
       await refresh();
     } catch (_) {
       setToggle(!desired);
@@ -189,6 +189,7 @@
     try {
       const response = await sendMessage({ type: MESSAGE.RELOAD_TAB });
       if (!response || response.ok !== true) throw new Error('reload-failed');
+      reloadButton.textContent = 'Reload this tab';
       window.setTimeout(function () {
         window.close();
       }, 300);
