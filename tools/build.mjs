@@ -12,6 +12,7 @@ const firefoxDir = path.join(root, 'Firefox');
 const release = path.join(root, 'release');
 
 const commonFiles = [
+  'lib.js',
   'background.js',
   'content.js',
   'content.css',
@@ -30,7 +31,16 @@ async function exists(target) {
   }
 }
 
-async function copyBuild(target, manifestName) {
+async function readPackage() {
+  const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+  // Chrome and Firefox both expect 1-4 dot-separated integers.
+  if (typeof pkg.version !== 'string' || !/^\d+(?:\.\d+){1,3}$/.test(pkg.version)) {
+    throw new Error(`package.json has an invalid extension version: ${JSON.stringify(pkg.version)}`);
+  }
+  return pkg;
+}
+
+async function copyBuild(target, manifestName, version) {
   await rm(target, { recursive: true, force: true });
   await mkdir(path.join(target, 'icons'), { recursive: true });
 
@@ -44,6 +54,8 @@ async function copyBuild(target, manifestName) {
   }
 
   const manifest = JSON.parse(await readFile(path.join(src, manifestName), 'utf8'));
+  // package.json is the single source of truth for the extension version.
+  manifest.version = version;
   await writeFile(
     path.join(target, 'manifest.json'),
     JSON.stringify(manifest, null, 2) + '\n',
@@ -86,13 +98,15 @@ async function zipDirectory(source, destination) {
 }
 
 async function main() {
+  const pkg = await readPackage();
+
   await rm(chromiumDir, { recursive: true, force: true });
   await rm(firefoxDir, { recursive: true, force: true });
   await rm(release, { recursive: true, force: true });
   await mkdir(release, { recursive: true });
 
-  await copyBuild(chromiumDir, 'manifest.chrome.json');
-  await copyBuild(firefoxDir, 'manifest.firefox.json');
+  await copyBuild(chromiumDir, 'manifest.chrome.json', pkg.version);
+  await copyBuild(firefoxDir, 'manifest.firefox.json', pkg.version);
 
   const chromeZip = path.join(release, 'youtube-window-player-chromium.zip');
   await zipDirectory(chromiumDir, chromeZip);
@@ -118,7 +132,6 @@ async function main() {
     if (!(await exists(file))) throw new Error(`Build output missing: ${file}`);
   }
 
-  const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   console.log(`Built YouTube Window Player v${pkg.version}`);
   console.log('  Chromium/');
   console.log('  Firefox/');

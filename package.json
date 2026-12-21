@@ -15,7 +15,8 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "crx": "node tools/pack-crx.mjs",
-    "icons": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-icons.ps1"
+    "icons": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/make-icons.ps1",
+    "test": "node --test test/lib.test.js test/content.test.js test/extension.test.js"
   },
   "engines": {
     "node": ">=18"

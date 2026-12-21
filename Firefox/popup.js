@@ -6,11 +6,9 @@
   'use strict';
 
   const api = globalThis.browser || globalThis.chrome;
-  const MESSAGE = Object.freeze({
-    GET_STATE: 'ytw:get-state',
-    SET_ENABLED: 'ytw:set-enabled',
-    RELOAD_TAB: 'ytw:reload-tab'
-  });
+  const lib = globalThis.YTW;
+  if (!api || !lib) return;
+  const MESSAGE = lib.MESSAGE;
 
   const enabledInput = document.getElementById('enabled');
   const statusDot = document.getElementById('status-dot');
@@ -18,9 +16,17 @@
   const statusDetail = document.getElementById('status-detail');
   const reloadButton = document.getElementById('reload');
   const versionLabel = document.getElementById('version');
+  const shortcutLabel = document.getElementById('shortcut');
 
-  let refreshInFlight = null;
+  // Every GET_STATE request gets an increasing id. Responses older than the
+  // most recently rendered id are dropped, and starting a toggle or reload
+  // invalidates everything already in flight so a slow pre-toggle refresh can
+  // never undo the switch while the popup is open.
+  let refreshRequestId = 0;
+  let minimumRenderId = 0;
+  let periodicInFlight = false;
   let toggleInFlight = false;
+  let pollTimer = 0;
 
   function setStatus(tone, text, detail, showReload) {
     if (statusDot.dataset.status !== tone) statusDot.dataset.status = tone;
@@ -68,12 +74,21 @@
     }
 
     if (!response.supported) {
-      setStatus(
-        'gray',
-        'Not on YouTube',
-        'Open a YouTube video, then click the extension icon.',
-        false
-      );
+      if (response.unsupportedPage) {
+        setStatus(
+          'gray',
+          'Unsupported page',
+          'Open a video on www.youtube.com. YouTube Music and the mobile site are not supported.',
+          false
+        );
+      } else {
+        setStatus(
+          'gray',
+          'Not on YouTube',
+          'Open a YouTube video, then click the extension icon.',
+          false
+        );
+      }
       return;
     }
 
@@ -140,19 +155,72 @@
     );
   }
 
-  function refresh() {
-    if (refreshInFlight) return refreshInFlight;
-    refreshInFlight = (async function () {
-      try {
-        const response = await sendMessage({ type: MESSAGE.GET_STATE });
-        renderResponse(response);
-      } catch (_) {
-        renderError();
-      } finally {
-        refreshInFlight = null;
+  async function refresh() {
+    const requestId = ++refreshRequestId;
+    try {
+      const response = await sendMessage({ type: MESSAGE.GET_STATE });
+      if (requestId < minimumRenderId) return;
+      minimumRenderId = requestId;
+      renderResponse(response);
+    } catch (_) {
+      if (requestId < minimumRenderId) return;
+      minimumRenderId = requestId;
+      renderError();
+    }
+  }
+
+  function invalidatePendingRefreshes() {
+    minimumRenderId = ++refreshRequestId;
+  }
+
+  function periodicRefresh() {
+    if (periodicInFlight) return;
+    periodicInFlight = true;
+    refresh().finally(function () {
+      periodicInFlight = false;
+    });
+  }
+
+  function renderShortcut(shortcut) {
+    shortcutLabel.textContent = '';
+    const trimmed = typeof shortcut === 'string' ? shortcut.trim() : '';
+    if (!trimmed) {
+      shortcutLabel.textContent = 'Toggle: no shortcut set';
+      return;
+    }
+    shortcutLabel.appendChild(document.createTextNode('Toggle: '));
+    trimmed
+      .split('+')
+      .filter(Boolean)
+      .forEach(function (part, index) {
+        if (index > 0) shortcutLabel.appendChild(document.createTextNode('+'));
+        const kbd = document.createElement('kbd');
+        kbd.textContent = part;
+        shortcutLabel.appendChild(kbd);
+      });
+  }
+
+  function loadShortcut() {
+    function apply(commands) {
+      if (!Array.isArray(commands)) return;
+      const command = commands.find(function (item) {
+        return item && item.name === 'toggle-player';
+      });
+      renderShortcut(command && command.shortcut);
+    }
+    try {
+      const result = api.commands.getAll();
+      if (result && typeof result.then === 'function') {
+        result.then(apply, function () {});
+        return;
       }
-    })();
-    return refreshInFlight;
+      api.commands.getAll(function (commands) {
+        if (api.runtime.lastError) return;
+        apply(commands);
+      });
+    } catch (_) {
+      // Keep the default hint from the markup.
+    }
   }
 
   enabledInput.addEventListener('change', async function () {
@@ -160,6 +228,7 @@
     toggleInFlight = true;
     enabledInput.disabled = true;
     const desired = enabledInput.checked;
+    invalidatePendingRefreshes();
 
     try {
       const response = await sendMessage({
@@ -186,6 +255,7 @@
   reloadButton.addEventListener('click', async function () {
     reloadButton.disabled = true;
     reloadButton.textContent = 'Reloading...';
+    invalidatePendingRefreshes();
     try {
       const response = await sendMessage({ type: MESSAGE.RELOAD_TAB });
       if (!response || response.ok !== true) throw new Error('reload-failed');
@@ -193,6 +263,11 @@
       window.setTimeout(function () {
         window.close();
       }, 300);
+      // If the popup could not close (for example when opened outside the
+      // toolbar), do not leave the button permanently disabled.
+      window.setTimeout(function () {
+        reloadButton.disabled = false;
+      }, 1500);
     } catch (_) {
       reloadButton.disabled = false;
       reloadButton.textContent = 'Reload this tab';
@@ -211,6 +286,10 @@
     versionLabel.textContent = '';
   }
 
+  loadShortcut();
   refresh();
-  window.setInterval(refresh, 1000);
+  pollTimer = window.setInterval(periodicRefresh, 1000);
+  window.addEventListener('pagehide', function () {
+    window.clearInterval(pollTimer);
+  });
 })();

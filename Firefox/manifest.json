@@ -2,7 +2,6 @@
   "manifest_version": 3,
   "name": "YouTube Window Player",
   "short_name": "YT Window",
-  "version": "141.0.3",
   "description": "Makes the YouTube player fill your entire browser window. Toggle it from the toolbar and see live status.",
   "permissions": [
     "storage"
@@ -13,6 +12,7 @@
   ],
   "background": {
     "scripts": [
+      "lib.js",
       "background.js"
     ]
   },
@@ -44,12 +44,13 @@
     {
       "matches": [
         "https://youtube.com/*",
-        "https://*.youtube.com/*"
+        "https://www.youtube.com/*"
       ],
       "css": [
         "content.css"
       ],
       "js": [
+        "lib.js",
         "content.js"
       ],
       "run_at": "document_start",
@@ -68,9 +69,7 @@
           "none"
         ]
       }
-    },
-    "gecko_android": {
-      "strict_min_version": "142.0"
     }
-  }
+  },
+  "version": "141.0.3"
 }

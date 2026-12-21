@@ -3,7 +3,10 @@
  * Based on "Resize YT To Window Size" by Chris H (Zren / Shade), MIT licensed.
  *
  * Every rule is gated behind html.ytw-active, plus :not([fullscreen]) so
- * YouTube's native fullscreen mode is left completely untouched.
+ * YouTube's native fullscreen mode is left completely untouched. content.js
+ * only adds ytw-active on desktop watch pages whose layout element exists, so
+ * non-desktop YouTube hosts and pages without the desktop player never get the
+ * body offset below.
  */
 
 html.ytw-active:not([fullscreen]) {

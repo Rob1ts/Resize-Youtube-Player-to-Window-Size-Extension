@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Syntax check
+        run: |
+          for file in src/lib.js src/content.js src/background.js src/popup.js tools/build.mjs tools/pack-crx.mjs test/lib.test.js test/content.test.js test/extension.test.js; do
+            node --check "$file"
+          done
+
+      - name: Rebuild extension packages
+        run: npm run build
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Verify generated builds are committed in sync
+        run: git diff --exit-code -- Chromium Firefox

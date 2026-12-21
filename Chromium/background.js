@@ -5,28 +5,24 @@
 (function () {
   'use strict';
 
+  // Chromium loads lib.js with importScripts(); Firefox lists it before this
+  // file in the manifest background scripts.
+  if (typeof globalThis.YTW === 'undefined' && typeof importScripts === 'function') {
+    importScripts('lib.js');
+  }
+
+  const lib = globalThis.YTW;
   const api = globalThis.browser || globalThis.chrome;
-  if (!api || !api.runtime || !api.storage) return;
+  if (!lib || !api || !api.runtime || !api.storage) return;
 
-  const STORAGE_KEY = 'enabled';
-  const DEFAULT_ENABLED = true;
-  const YOUTUBE_PATTERNS = ['https://youtube.com/*', 'https://*.youtube.com/*'];
-  const MESSAGE = Object.freeze({
-    GET_STATE: 'ytw:get-state',
-    SET_ENABLED: 'ytw:set-enabled',
-    RELOAD_TAB: 'ytw:reload-tab',
-    STATE: 'ytw:state'
-  });
-
-  const ALLOWED_REASONS = new Set([
-    'active',
-    'disabled',
-    'fullscreen',
-    'misapplied',
-    'not-watch',
-    'starting',
-    'unavailable'
-  ]);
+  const STORAGE_KEY = lib.STORAGE_KEY;
+  const DEFAULT_ENABLED = lib.DEFAULT_ENABLED;
+  const MESSAGE = lib.MESSAGE;
+  const YOUTUBE_PATTERNS = lib.YOUTUBE_URL_PATTERNS;
+  const isYouTubeUrl = lib.isYouTubeUrl;
+  const isDesktopYouTubeUrl = lib.isDesktopYouTubeUrl;
+  const normalizeState = lib.normalizeState;
+  const SEND_TIMEOUT_MS = 1500;
 
   const BADGE = Object.freeze({
     active: { text: 'ON', color: '#1a7f37' },
@@ -38,41 +34,12 @@
     'not-watch': { text: '', color: '#6e7781' }
   });
 
-  function isYouTubeHost(hostname) {
-    return hostname === 'youtube.com' || hostname.endsWith('.youtube.com');
-  }
-
-  function isYouTubeUrl(rawUrl) {
-    if (typeof rawUrl !== 'string') return false;
-    let url;
-    try {
-      url = new URL(rawUrl);
-    } catch (_) {
-      return false;
-    }
-    return url.protocol === 'https:' && isYouTubeHost(url.hostname);
-  }
-
   function isOurSender(sender) {
     try {
       return !!sender && sender.id === api.runtime.id;
     } catch (_) {
       return false;
     }
-  }
-
-  function normalizeState(rawState) {
-    if (!rawState || typeof rawState !== 'object') return null;
-    return {
-      enabled: rawState.enabled === true,
-      watch: rawState.watch === true,
-      player: rawState.player === true,
-      applied: rawState.applied === true,
-      active: rawState.active === true,
-      unavailable: rawState.unavailable === true,
-      fullscreen: rawState.fullscreen === true,
-      reason: ALLOWED_REASONS.has(rawState.reason) ? rawState.reason : 'starting'
-    };
   }
 
   async function readEnabled() {
@@ -98,12 +65,24 @@
     }
   }
 
+  // Never wait indefinitely for an unresponsive tab: the global toggle must
+  // still resolve for the popup and the other tabs.
   async function sendToTab(tabId, message) {
     if (typeof tabId !== 'number') return null;
+    let timer = 0;
     try {
-      return await api.tabs.sendMessage(tabId, message);
+      return await Promise.race([
+        api.tabs.sendMessage(tabId, message),
+        new Promise(function (resolve) {
+          timer = setTimeout(function () {
+            resolve(null);
+          }, SEND_TIMEOUT_MS);
+        })
+      ]);
     } catch (_) {
       return null;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -159,11 +138,9 @@
   }
 
   async function setEnabledEverywhere(enabled) {
-    try {
-      await writeEnabled(enabled);
-    } catch (_) {
-      // Storage may be unavailable; tabs still receive the new value below.
-    }
+    // If storage cannot be written, fail before touching any tab so the popup
+    // can report that nothing changed.
+    await writeEnabled(enabled);
     const tabs = await getTrackedTabs();
     await Promise.all(
       tabs.map(async function (tab) {
@@ -183,17 +160,38 @@
     const enabled = await readEnabled();
     const tab = await getActiveTab();
 
-    if (!tab) {
-      return { ok: true, supported: false, enabled, state: null, needsReload: false };
+    if (!tab || !isYouTubeUrl(tab.url)) {
+      return {
+        ok: true,
+        supported: false,
+        unsupportedPage: false,
+        enabled,
+        state: null,
+        needsReload: false
+      };
     }
-    if (!isYouTubeUrl(tab.url)) {
-      return { ok: true, supported: false, enabled, state: null, needsReload: false };
+    if (!isDesktopYouTubeUrl(tab.url)) {
+      return {
+        ok: true,
+        supported: false,
+        unsupportedPage: true,
+        enabled,
+        state: null,
+        needsReload: false
+      };
     }
 
     const response = await sendToTab(tab.id, { type: MESSAGE.GET_STATE });
-    const state = normalizeState(response && response.state);
+    let state = normalizeState(response && response.state);
     if (!state) {
       return { ok: true, supported: true, enabled, state: null, needsReload: true };
+    }
+    if (state.enabled !== enabled) {
+      // The tab missed an update or its initial storage read failed; push the
+      // stored preference so the tab and the popup agree again.
+      const fixed = await sendToTab(tab.id, { type: MESSAGE.SET_ENABLED, enabled });
+      const fixedState = normalizeState(fixed && fixed.state);
+      if (fixedState) state = fixedState;
     }
     return { ok: true, supported: true, enabled, state, needsReload: false };
   }
@@ -218,7 +216,7 @@
 
     if (message.type === MESSAGE.RELOAD_TAB) {
       const tab = await getActiveTab();
-      if (!tab || typeof tab.id !== 'number' || !isYouTubeUrl(tab.url)) {
+      if (!tab || typeof tab.id !== 'number' || !isDesktopYouTubeUrl(tab.url)) {
         return { ok: false, error: 'not-youtube' };
       }
       await api.tabs.reload(tab.id);
@@ -256,9 +254,9 @@
 
   api.commands.onCommand.addListener(function (command) {
     if (command !== 'toggle-player') return;
+    // The setting is global and the popup can toggle it from any tab, so the
+    // keyboard shortcut works from any tab too.
     (async function () {
-      const tab = await getActiveTab();
-      if (!tab || !isYouTubeUrl(tab.url)) return;
       const enabled = !(await readEnabled());
       await setEnabledEverywhere(enabled);
     })().catch(function () {
@@ -303,6 +301,4 @@
   api.runtime.onStartup.addListener(function () {
     refreshAllBadges().catch(function () {});
   });
-
-  ensureDefaultSetting().catch(function () {});
 })();
