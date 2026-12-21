@@ -178,6 +178,7 @@ test('applies on a desktop watch page when enabled and the player fills the view
   assert.equal(response.state.reason, 'active');
   assert.equal(response.state.active, true);
   assert.equal(response.state.applied, true);
+  assert.equal(response.state.loaded, true);
 
   const report = harness.sent.find((message) => message.type === 'ytw:state');
   assert.ok(report);
@@ -231,6 +232,9 @@ test('a newer toggle wins over a slow initial storage read', async () => {
   });
   await harness.flush(10);
   assert.equal(harness.hasActiveClass(), false);
+  const pending = await harness.dispatchMessage({ type: 'ytw:get-state' });
+  assert.equal(pending.state.loaded, false);
+  assert.equal(pending.state.reason, 'starting');
 
   const toggle = await harness.dispatchMessage({ type: 'ytw:set-enabled', enabled: false });
   assert.equal(toggle.ok, true);

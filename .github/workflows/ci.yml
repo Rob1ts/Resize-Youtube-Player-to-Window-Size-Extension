@@ -4,12 +4,17 @@ on:
   push:
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -32,4 +37,10 @@ jobs:
         run: npm test
 
       - name: Verify generated builds are committed in sync
-        run: git diff --exit-code -- Chromium Firefox
+        run: |
+          if [ -n "$(git status --porcelain -- Chromium Firefox)" ]; then
+            git status --porcelain -- Chromium Firefox
+            git diff -- Chromium Firefox
+            echo "Generated Chromium/Firefox builds are out of sync with src/. Run: npm run build" >&2
+            exit 1
+          fi

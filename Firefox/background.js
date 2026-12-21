@@ -45,9 +45,13 @@
   async function readEnabled() {
     try {
       const values = await api.storage.local.get({ [STORAGE_KEY]: DEFAULT_ENABLED });
-      return values && values[STORAGE_KEY] !== false;
+      if (!values || typeof values[STORAGE_KEY] !== 'boolean') return null;
+      return values[STORAGE_KEY];
     } catch (_) {
-      return DEFAULT_ENABLED;
+      // Never guess the preference: the popup can report the problem and the
+      // shortcut must not flip the wrong baseline. Callers retry on the next
+      // request instead of acting on a default.
+      return null;
     }
   }
 
@@ -158,6 +162,9 @@
 
   async function buildPopupState() {
     const enabled = await readEnabled();
+    if (enabled === null) {
+      return { ok: false, error: 'storage-unavailable' };
+    }
     const tab = await getActiveTab();
 
     if (!tab || !isYouTubeUrl(tab.url)) {
@@ -186,9 +193,10 @@
     if (!state) {
       return { ok: true, supported: true, enabled, state: null, needsReload: true };
     }
-    if (state.enabled !== enabled) {
-      // The tab missed an update or its initial storage read failed; push the
-      // stored preference so the tab and the popup agree again.
+    if (!state.loaded || state.enabled !== enabled) {
+      // The tab missed an update, its initial storage read failed, or it is
+      // still starting up; push the stored preference so the tab and the popup
+      // agree again.
       const fixed = await sendToTab(tab.id, { type: MESSAGE.SET_ENABLED, enabled });
       const fixedState = normalizeState(fixed && fixed.state);
       if (fixedState) state = fixedState;
@@ -257,8 +265,10 @@
     // The setting is global and the popup can toggle it from any tab, so the
     // keyboard shortcut works from any tab too.
     (async function () {
-      const enabled = !(await readEnabled());
-      await setEnabledEverywhere(enabled);
+      const current = await readEnabled();
+      // Never toggle blind when the stored preference could not be read.
+      if (current === null) return;
+      await setEnabledEverywhere(!current);
     })().catch(function () {
       // A command must never produce an unhandled rejection.
     });

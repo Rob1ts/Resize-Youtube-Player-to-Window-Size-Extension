@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const lib = require('../src/lib.js');
 
 const root = path.resolve(__dirname, '..');
@@ -100,4 +101,182 @@ test('generated Chromium and Firefox builds match src and package version', () =
       );
     }
   }
+});
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Minimal extension-API sandbox for background.js so the popup reconciliation
+// and global shortcut behavior can be exercised without a browser.
+function createBackgroundHarness(options = {}) {
+  const listeners = { message: [], command: [] };
+  const sentToTab = [];
+  const writes = [];
+  const tab = options.tab || { id: 7, url: 'https://www.youtube.com/watch?v=abc' };
+  let storedEnabled = options.enabled !== undefined ? options.enabled : true;
+  let storageUnavailable = Boolean(options.storageUnavailable);
+  let tabState = options.tabState || {
+    enabled: storedEnabled,
+    loaded: true,
+    watch: true,
+    player: true,
+    applied: true,
+    active: true,
+    unavailable: false,
+    fullscreen: false,
+    reason: 'active'
+  };
+
+  function replyFor(message) {
+    if (!message) return undefined;
+    if (message.type === 'ytw:get-state') return { ok: true, state: tabState };
+    if (message.type === 'ytw:set-enabled') {
+      tabState = { ...tabState, enabled: message.enabled, loaded: true };
+      return { ok: true, state: tabState };
+    }
+    return undefined;
+  }
+
+  const runtime = {
+    id: 'test-extension-id',
+    onMessage: { addListener: (fn) => listeners.message.push(fn) },
+    onInstalled: { addListener() {} },
+    onStartup: { addListener() {} }
+  };
+  const storage = {
+    local: {
+      get: () =>
+        storageUnavailable
+          ? Promise.reject(new Error('storage unavailable'))
+          : Promise.resolve({ enabled: storedEnabled }),
+      set: (values) => {
+        writes.push(values);
+        storedEnabled = values.enabled;
+        return Promise.resolve();
+      }
+    }
+  };
+  const tabs = {
+    query: (query) => {
+      if (query && query.url) {
+        return Promise.resolve(
+          lib.isYouTubeUrl(tab.url) ? [tab] : []
+        );
+      }
+      if (query && query.active) return Promise.resolve([tab]);
+      return Promise.resolve([]);
+    },
+    sendMessage: (tabId, message) => {
+      sentToTab.push({ tabId, message });
+      return Promise.resolve(replyFor(message));
+    },
+    reload: () => Promise.resolve(),
+    onActivated: { addListener() {} },
+    onUpdated: { addListener() {} }
+  };
+  const action = {
+    setBadgeText: () => Promise.resolve(),
+    setBadgeBackgroundColor: () => Promise.resolve(),
+    setTitle: () => Promise.resolve()
+  };
+  const commands = { onCommand: { addListener: (fn) => listeners.command.push(fn) } };
+
+  const sandbox = {
+    console,
+    URL,
+    Promise,
+    setTimeout,
+    clearTimeout,
+    browser: { runtime, storage, tabs, action, commands }
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+  sandbox.window = sandbox;
+
+  const libSource = fs.readFileSync(path.join(root, 'src', 'lib.js'), 'utf8');
+  const backgroundSource = fs.readFileSync(path.join(root, 'src', 'background.js'), 'utf8');
+  vm.createContext(sandbox);
+  vm.runInContext(libSource, sandbox, { filename: 'lib.js' });
+  vm.runInContext(backgroundSource, sandbox, { filename: 'background.js' });
+
+  function sendControl(message, sender = { id: 'test-extension-id' }) {
+    return new Promise((resolve) => {
+      let asyncListeners = 0;
+      for (const listener of listeners.message) {
+        const async = listener(message, sender, resolve);
+        if (async === true) asyncListeners += 1;
+      }
+      if (asyncListeners === 0) resolve(undefined);
+    });
+  }
+
+  return {
+    listeners,
+    sentToTab,
+    writes,
+    sendControl,
+    storedEnabled: () => storedEnabled
+  };
+}
+
+test('background never guesses the preference when storage reads fail', async () => {
+  const harness = createBackgroundHarness({ enabled: false, storageUnavailable: true });
+
+  const response = await harness.sendControl({ type: 'ytw:get-state' });
+  assert.equal(response.ok, false);
+  assert.equal(response.error, 'storage-unavailable');
+  assert.equal(harness.sentToTab.length, 0);
+
+  harness.listeners.command[0]('toggle-player');
+  await delay(20);
+  assert.equal(harness.writes.length, 0);
+  assert.equal(harness.sentToTab.length, 0);
+});
+
+test('background pushes the stored preference to a tab that has not loaded it yet', async () => {
+  const harness = createBackgroundHarness({
+    enabled: true,
+    tabState: {
+      enabled: true,
+      loaded: false,
+      watch: true,
+      player: true,
+      applied: false,
+      active: false,
+      unavailable: false,
+      fullscreen: false,
+      reason: 'starting'
+    }
+  });
+
+  const response = await harness.sendControl({ type: 'ytw:get-state' });
+  assert.equal(response.ok, true);
+  assert.equal(response.enabled, true);
+  assert.equal(response.state.loaded, true);
+  assert.equal(response.state.enabled, true);
+  assert.ok(
+    harness.sentToTab.some(
+      (entry) =>
+        entry.message &&
+        entry.message.type === 'ytw:set-enabled' &&
+        entry.message.enabled === true
+    )
+  );
+});
+
+test('shortcut toggles the stored preference and notifies YouTube tabs', async () => {
+  const harness = createBackgroundHarness({ enabled: true });
+
+  harness.listeners.command[0]('toggle-player');
+  await delay(20);
+
+  assert.equal(harness.writes.length, 1);
+  assert.equal(harness.writes[0].enabled, false);
+  assert.equal(harness.storedEnabled(), false);
+  const pushed = harness.sentToTab.find(
+    (entry) => entry.message && entry.message.type === 'ytw:set-enabled'
+  );
+  assert.ok(pushed);
+  assert.equal(pushed.message.enabled, false);
 });

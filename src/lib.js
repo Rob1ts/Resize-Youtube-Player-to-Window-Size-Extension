@@ -99,6 +99,7 @@
     if (!rawState || typeof rawState !== 'object' || Array.isArray(rawState)) return null;
     return {
       enabled: rawState.enabled === true,
+      loaded: rawState.loaded === true,
       watch: rawState.watch === true,
       player: rawState.player === true,
       applied: rawState.applied === true,

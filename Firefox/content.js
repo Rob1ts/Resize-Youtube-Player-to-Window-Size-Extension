@@ -142,6 +142,7 @@
 
     return {
       enabled,
+      loaded: preferenceLoaded,
       watch,
       player,
       applied,
@@ -189,6 +190,7 @@
     // property order of getState() ever changes.
     return [
       state.enabled,
+      state.loaded,
       state.watch,
       state.player,
       state.applied,

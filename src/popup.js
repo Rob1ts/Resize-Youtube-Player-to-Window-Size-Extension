@@ -26,6 +26,7 @@
   let minimumRenderId = 0;
   let periodicInFlight = false;
   let toggleInFlight = false;
+  let reloadInFlight = false;
   let pollTimer = 0;
 
   function setStatus(tone, text, detail, showReload) {
@@ -57,6 +58,15 @@
 
   function renderResponse(response) {
     if (!response || response.ok !== true) {
+      if (response && response.error === 'storage-unavailable') {
+        setStatus(
+          'error',
+          'Could not read setting',
+          'Extension storage is unavailable right now. Try again in a moment.',
+          false
+        );
+        return;
+      }
       setStatus(
         'error',
         'Connection problem',
@@ -111,7 +121,16 @@
         setStatus('fullscreen', 'Fullscreen', 'YouTube fullscreen is active.', false);
         break;
       case 'starting':
-        setStatus('pending', 'Starting...', 'Waiting for the YouTube player.', false);
+        if (!state.loaded) {
+          setStatus(
+            'pending',
+            'Starting...',
+            'Waiting for the extension to read your setting.',
+            false
+          );
+        } else {
+          setStatus('pending', 'Starting...', 'Waiting for the YouTube player.', false);
+        }
         break;
       case 'not-watch':
         setStatus('ready', 'Ready', 'Open a video to fill the window.', false);
@@ -174,7 +193,9 @@
   }
 
   function periodicRefresh() {
-    if (periodicInFlight) return;
+    // A toggle or reload owns the UI until it settles; polling mid-flight would
+    // render the pre-action state and make the switch or button flicker.
+    if (periodicInFlight || toggleInFlight || reloadInFlight) return;
     periodicInFlight = true;
     refresh().finally(function () {
       periodicInFlight = false;
@@ -255,6 +276,7 @@
   reloadButton.addEventListener('click', async function () {
     reloadButton.disabled = true;
     reloadButton.textContent = 'Reloading...';
+    reloadInFlight = true;
     invalidatePendingRefreshes();
     try {
       const response = await sendMessage({ type: MESSAGE.RELOAD_TAB });
@@ -266,9 +288,11 @@
       // If the popup could not close (for example when opened outside the
       // toolbar), do not leave the button permanently disabled.
       window.setTimeout(function () {
+        reloadInFlight = false;
         reloadButton.disabled = false;
       }, 1500);
     } catch (_) {
+      reloadInFlight = false;
       reloadButton.disabled = false;
       reloadButton.textContent = 'Reload this tab';
       setStatus(

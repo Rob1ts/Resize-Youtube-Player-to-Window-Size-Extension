@@ -109,6 +109,7 @@ test('normalizeState sanitizes untrusted state payloads', () => {
 
   assert.deepEqual(lib.normalizeState({}), {
     enabled: false,
+    loaded: false,
     watch: false,
     player: false,
     applied: false,
@@ -121,6 +122,7 @@ test('normalizeState sanitizes untrusted state payloads', () => {
   assert.deepEqual(
     lib.normalizeState({
       enabled: 'true',
+      loaded: true,
       watch: 1,
       player: true,
       applied: true,
@@ -132,6 +134,7 @@ test('normalizeState sanitizes untrusted state payloads', () => {
     }),
     {
       enabled: false,
+      loaded: true,
       watch: false,
       player: true,
       applied: true,
@@ -141,6 +144,7 @@ test('normalizeState sanitizes untrusted state payloads', () => {
       reason: 'active'
     }
   );
+  assert.equal(lib.normalizeState({ loaded: 'yes' }).loaded, false);
 
   for (const reason of lib.ALLOWED_REASONS) {
     assert.equal(lib.normalizeState({ reason }).reason, reason);
